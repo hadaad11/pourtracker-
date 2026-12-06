@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>متابعة الصبات – Pour Log</title>
+<style>
+:root{--bg:#f4f1ea;--ink:#1d1d1b;--mut:#6b675e;--card:#fff;--line:#d9d4c7;--y:#ffe598;--g:#6fbf4a;--r:#ff0000;--acc:#1f4e79}
+@media (prefers-color-scheme:dark){:root{--bg:#1b1a17;--ink:#eee9dc;--mut:#a39e90;--card:#262420;--line:#3d3a33}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",Tahoma,Arial,sans-serif}
+header{padding:18px 20px 6px}
+h1{margin:0;font-size:21px}
+header p{margin:2px 0 0;color:var(--mut);font-size:13px}
+main{display:grid;grid-template-columns:minmax(300px,420px) 1fr;gap:16px;padding:12px 20px 30px;align-items:start}
+@media(max-width:900px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
+label{display:block;font-size:12px;color:var(--mut);margin:8px 0 3px}
+input,textarea{width:100%;font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:transparent;color:inherit}
+textarea{height:300px;direction:ltr;text-align:left;font:12.5px/1.45 Consolas,monospace;white-space:pre}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+button{font:inherit;cursor:pointer;border:1px solid var(--acc);background:var(--acc);color:#fff;padding:8px 14px;border-radius:7px}
+button.sec{background:transparent;color:var(--acc)}
+.note{font-size:12px;color:var(--mut);margin-top:8px}
+.warn{margin-top:8px;font-size:12.5px;color:#b45309;white-space:pre-line}
+#sheetWrap{overflow:auto;direction:ltr}
+table.log{border-collapse:collapse;margin:auto;font:12px "Segoe UI",Arial,sans-serif;color:#000;background:#fff;min-width:640px}
+table.log td,table.log th{border:1px solid #000;padding:2px 6px;text-align:center;height:21px}
+.log .y{background:var(--y);font-weight:400}
+.log .title{font-size:20px;height:34px}
+.log .big{width:50%}
+.log .gray{background:#f2f2f2}
+.log .tm{white-space:nowrap;background:var(--y);font-size:11.5px}
+.log .ok{background:var(--g)}.log .bad{background:var(--r)}
+.log .cm{width:230px;padding:0}
+.log .cm input{border:0;border-radius:0;height:20px;padding:0 4px;color:#000;font-size:12px;text-align:left}
+.log .lb{font-size:11px}
+@media print{header,.card.in,.btns,.note{display:none}main{display:block;padding:0}.card{border:0;padding:0}}
+</style>
+</head>
+<body>
+<header><h1>متابعة الصبات</h1><p>الصق رسايل الواتساب → يطلع نفس جدول التاب الأول (Log) بالساعة وبالمحطة</p></header>
+<main>
+  <section class="card in">
+    <label>العنوان</label><input id="title" value="TREST (10UJA)">
+    <div class="row2">
+      <div><label>الكمية المطلوبة Q (م³)</label><input id="q" type="number" value="1716"></div>
+      <div><label>المعدل المطلوب (م³/س)</label><input id="req" type="number" value="54"></div>
+      <div><label>تاريخ أول رسالة</label><input id="date" type="date" value="2026-08-06"></div>
+      <div><label>المرفوض Rejected (م³)</label><input id="rej" type="number" value="0"></div>
+    </div>
+    <label>رسايل الواتساب (رسالة في كل سطر)</label>
+    <textarea id="msgs" spellcheck="false" placeholder="1    123    2:40    10UJA    6m    #3&#10;_2        105           02:46           10UJA        6M      #1_&#10;*3.  116.  02:47.  10UJA.   6m.   #5*"></textarea>
+    <div class="btns">
+      <button id="bx">تصدير Excel</button>
+      <button class="sec" id="bc">نسخ الجدول</button>
+      <button class="sec" id="bs">حفظ ملف بالرسايل</button>
+      <button class="sec" id="bp">طباعة</button>
+    </div>
+    <div class="note">الرقم #1…#5 = L1 L2 V3 V4 V5 · الكمية من الرقم قبل m · الوقت من HH:MM · لو الوقت رجع لورا (بعد نص اليوم) بيتحسب يوم جديد.</div>
+    <div class="warn" id="warn"></div>
+  </section>
+  <section class="card"><div id="sheetWrap"></div><div class="note" id="info"></div></section>
+</main>
+<script>
+/*==PARSE==*/
+const PLANTS=['L1','L2','V3','V4','V5'];
+function parseMessages(text){
+  const rows=[],bad=[];
+  text.split(/\r?\n/).forEach((raw,i)=>{
+    const s=raw.trim(); if(!s||s.length<4) return;
+    const t=s.match(/(\d{1,2})\s*:\s*(\d{2})/);
+    const q=s.match(/(\d{1,3})\s*m(?![a-z0-9])/i);
+    const p=s.match(/#\s*([1-5])/);
+    if(!t||!q||!p){bad.push((i+1)+': '+s);return;}
+    rows.push({line:i+1,msg:s,min:(+t[1])*60+(+t[2]),qty:+q[1],plant:PLANTS[+p[1]-1]});
+  });
+  return {rows,bad};
+}
+// يحوّل الدقائق لتاريخ كامل: لو الوقت رجع لورا أكتر من 12 ساعة = يوم جديد (نفس منطق الشيت)
+function assignDays(rows){
+  let day=0,prev=null;
+  rows.forEach(r=>{
+    if(prev!==null && prev-r.min>720) day++;
+    r.abs=day*1440+r.min; prev=r.min;
+  });
+}
+function buildLog(rows,reqRate){
+  if(!rows.length) return {bins:[],tot:{L1:0,L2:0,V3:0,V4:0,V5:0},loaded:0,avg:0};
+  const start=rows[0].abs, last=Math.max(...rows.map(r=>r.abs));
+  const n=Math.floor((last-start)/60)+1, bins=[];
+  for(let i=0;i<n;i++){
+    const b={from:start+i*60,to:start+(i+1)*60,v:{}};
+    rows.forEach(r=>{ if(r.abs>=b.from&&r.abs<b.to) b.v[r.plant]=(b.v[r.plant]||0)+r.qty; });
+    b.rate=Object.values(b.v).reduce((a,c)=>a+c,0);
+    bins.push(b);
+  }
+  const tot={L1:0,L2:0,V3:0,V4:0,V5:0}; bins.forEach(b=>PLANTS.forEach(p=>tot[p]+=b.v[p]||0));
+  const withData=bins.filter(b=>b.rate>0);
+  const loaded=withData.reduce((a,b)=>a+b.rate,0);
+  return {bins,tot,loaded,avg:withData.length?loaded/withData.length:0};
+}
+/*==END==*/
+
+const $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+function fmt(abs,d0){
+  const d=new Date(d0.getTime()+Math.floor(abs/1440)*864e5), m=abs%1440, h=Math.floor(m/60);
+  return pad(d.getUTCDate())+'-'+pad(d.getUTCMonth()+1)+' '+(h%12||12)+':'+pad(m%60)+' '+(h<12?'AM':'PM');
+}
+let model=null, comments={};
+function recalc(){
+  const {rows,bad}=parseMessages($('msgs').value); assignDays(rows);
+  const log=buildLog(rows); const req=+$('req').value||0, Q=+$('q').value||0, rej=+$('rej').value||0;
+  const d0=new Date($('date').value+'T00:00:00Z');
+  model={rows,log,req,Q,rej,d0,title:$('title').value};
+  const remaining=Q-log.loaded+rej;
+  let h='<table class="log"><colgroup><col style="width:105px"><col style="width:105px"><col span="5" style="width:42px"><col style="width:62px"><col style="width:230px"></colgroup>';
+  h+=`<tr><td class="title" colspan="7" rowspan="4">${esc(model.title)}<br><span style="font-size:17px">Q= ${Q.toLocaleString('en')} m³</span></td><td class="y" style="font-size:13px" colspan="2">Requested rate : <b>${req} m³/h</b></td></tr>`;
+  h+=`<tr><td class="y lb" colspan="2">Actual Cumulative Rate : <b>${Math.round(log.avg)} m³/h</b></td></tr>`;
+  h+=`<tr><td class="ok" colspan="2">Loaded : <b>${log.loaded.toLocaleString('en')} m³</b></td></tr>`;
+  h+=`<tr><td class="bad" colspan="2">Rejected : <b>${rej||''}</b></td></tr>`;
+  h+=`<tr><td colspan="7"></td><td colspan="2" style="font-size:13px">Remaining : <b>${remaining.toLocaleString('en')} m³</b></td></tr>`;
+  h+=`<tr class="y"><td class="y" colspan="2">TIME</td>${PLANTS.map(p=>`<td class="y" rowspan="2">${p}</td>`).join('')}<td class="y" rowspan="2">RATE<br>m³/h</td><td class="y" rowspan="2">COMMENTS</td></tr>`;
+  h+=`<tr><td class="y">FROM</td><td class="y">TO</td></tr>`;
+  log.bins.forEach((b,i)=>{
+    const cls=b.rate>0?(b.rate<req?'bad':'ok'):'';
+    h+=`<tr><td class="tm">${fmt(b.from,d0)}</td><td class="tm">${fmt(b.to,d0)}</td>${PLANTS.map(p=>`<td>${b.v[p]||''}</td>`).join('')}<td class="${cls}">${b.rate||''}</td><td class="cm"><input data-i="${i}" value="${esc(comments[b.from]||'')}"></td></tr>`;
+  });
+  h+=`<tr><td class="gray" colspan="2"><b>Total Loaded :</b></td>${PLANTS.map(p=>`<td class="gray">${log.tot[p]}</td>`).join('')}<td class="gray"><b>${log.loaded}</b></td><td class="gray"></td></tr>`;
+  h+=`<tr><td colspan="2"></td>${PLANTS.map(p=>`<td class="lb">${p}</td>`).join('')}<td></td><td></td></tr></table>`;
+  $('sheetWrap').innerHTML=h;
+  $('info').textContent=rows.length?`${rows.length} رسالة اتقرت · ${log.bins.length} ساعة · أحمر = أقل من المعدل المطلوب، أخضر = وصل للمعدل أو أعلى · خانة COMMENTS تتكتب بإيدك`:'';
+  $('warn').textContent=bad.length?'⚠ سطور ما اتقرتش (ناقص وقت أو كمية أو #):\n'+bad.slice(0,8).join('\n')+(bad.length>8?'\n…':''):'';
+  $('sheetWrap').querySelectorAll('.cm input').forEach(el=>el.oninput=()=>{comments[log.bins[+el.dataset.i].from]=el.value});
+  try{localStorage.setItem('pourlog',JSON.stringify({t:$('title').value,q:$('q').value,r:$('req').value,d:$('date').value,j:$('rej').value,m:$('msgs').value}))}catch(e){}
+}
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+['title','q','req','date','rej','msgs'].forEach(id=>$(id).addEventListener('input',recalc));
+try{const s=JSON.parse(localStorage.getItem('pourlog')||'null');if(s){$('title').value=s.t;$('q').value=s.q;$('req').value=s.r;$('date').value=s.d;$('rej').value=s.j;$('msgs').value=s.m}}catch(e){}
+recalc();
+
+/* نسخ الجدول (يتلزق في Excel مباشرة) */
+$('bc').onclick=async()=>{
+  const {log,d0}=model; const L=[['FROM','TO',...PLANTS,'RATE','COMMENTS']];
+  log.bins.forEach(b=>L.push([fmt(b.from,d0),fmt(b.to,d0),...PLANTS.map(p=>b.v[p]||''),b.rate||'',comments[b.from]||'']));
+  L.push(['Total Loaded','',...PLANTS.map(p=>log.tot[p]),log.loaded,'']);
+  const t=L.map(r=>r.join('\t')).join('\n');
+  try{await navigator.clipboard.writeText(t);flash($('bc'),'اتنسخ ✓')}catch(e){const w=document.createElement('textarea');w.value=t;document.body.appendChild(w);w.select();try{document.execCommand('copy');flash($('bc'),'اتنسخ ✓')}catch(x){}w.remove()}
+};
+function flash(b,t){const o=b.textContent;b.textContent=t;setTimeout(()=>b.textContent=o,1500)}
+$('bp').onclick=()=>{try{window.print()}catch(e){}};
+function dl(blob,name){const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove()}
+$('bs').onclick=()=>dl(new Blob([$('msgs').value],{type:'text/plain'}),'messages.txt');
+
+/* تصدير Excel بنفس التنسيق */
+$('bx').onclick=async()=>{
+  const b=$('bx'); b.textContent='جاري التجهيز…';
+  try{
+    if(!window.ExcelJS){await new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s)})}
+    const {log,req,Q,rej,d0,title}=model, wb=new ExcelJS.Workbook(), ws=wb.addWorksheet('Log',{views:[{showGridLines:false}]});
+    const thin={style:'thin',color:{argb:'FF000000'}}, B={top:thin,left:thin,bottom:thin,right:thin};
+    const Y={type:'pattern',pattern:'solid',fgColor:{argb:'FFFFE598'}}, G={type:'pattern',pattern:'solid',fgColor:{argb:'FF6FBF4A'}}, R={type:'pattern',pattern:'solid',fgColor:{argb:'FFFF0000'}}, GR={type:'pattern',pattern:'solid',fgColor:{argb:'FFF2F2F2'}};
+    ws.columns=[{width:17},{width:17},{width:6.5},{width:6.5},{width:6.5},{width:6.5},{width:6.5},{width:11},{width:38},{width:30}].slice(0,9);
+    const C={horizontal:'center',vertical:'middle'};
+    const put=(a,v,o={})=>{const c=ws.getCell(a);c.value=v;c.alignment=C;c.font={name:'Calibri',size:o.sz||11,bold:!!o.b};if(o.f)c.fill=o.f;if(o.nf)c.numFmt=o.nf;return c};
+    const box=(rng)=>{const m=rng.match(/([A-Z])(\d+):([A-Z])(\d+)/);for(let r=+m[2];r<=+m[4];r++)for(let c=m[1].charCodeAt(0);c<=m[3].charCodeAt(0);c++)ws.getCell(String.fromCharCode(c)+r).border=B};
+    // الرأس
+    ws.mergeCells('A1:G5'); put('A1',`${title}\nQ= ${Q.toLocaleString('en')} m³`,{sz:18}).alignment={...C,wrapText:true};
+    ws.mergeCells('H1:I1');put('H1',`Requested rate :  ${req} m³/h`,{f:Y,b:1});
+    ws.mergeCells('H2:I2');put('H2',`Actual Cumulative Rate :  ${Math.round(log.avg)} m³/h`,{f:Y});
+    ws.mergeCells('H3:I3');put('H3',`Loaded :  ${log.loaded.toLocaleString('en')} m³`,{f:G,b:1});
+    ws.mergeCells('H4:I4');put('H4',`Rejected :  ${rej||''}`,{f:R});
+    ws.mergeCells('H5:I5');put('H5',`Remaining :  ${(Q-log.loaded+rej).toLocaleString('en')} m³`);
+    box('A1:G5');box('H1:I5');
+    ws.mergeCells('A6:B6');put('A6','TIME',{f:Y});
+    PLANTS.forEach((p,i)=>{const col=String.fromCharCode(67+i);ws.mergeCells(`${col}6:${col}7`);put(col+'6',p,{f:Y})});
+    ws.mergeCells('H6:H7');put('H6','RATE\nm³/h',{f:Y}).alignment={...C,wrapText:true};
+    ws.mergeCells('I6:I7');put('I6','COMMENTS',{f:Y});
+    put('A7','FROM',{f:Y});put('B7','TO',{f:Y});box('A6:I7');
+    let r=8;
+    log.bins.forEach(bn=>{
+      put('A'+r,fmt(bn.from,d0),{f:Y});put('B'+r,fmt(bn.to,d0),{f:Y});
+      PLANTS.forEach((p,i)=>put(String.fromCharCode(67+i)+r,bn.v[p]||null));
+      put('H'+r,bn.rate||null,{f:bn.rate>0?(bn.rate<req?R:G):undefined,nf:'0'});
+      put('I'+r,comments[bn.from]||null).alignment={horizontal:'left',vertical:'middle'};
+      r++;
+    });
+    box(`A8:I${r-1}`);
+    ws.mergeCells(`A${r}:B${r}`);put('A'+r,'Total Loaded :',{f:GR,b:1,sz:12});
+    PLANTS.forEach((p,i)=>put(String.fromCharCode(67+i)+r,log.tot[p],{f:GR}));
+    put('H'+r,log.loaded,{f:GR,b:1});put('I'+r,null,{f:GR});box(`A${r}:I${r}`);
+    // شيت الرسايل
+    const m=wb.addWorksheet('Messages');
+    m.addRow(['S/N','Message','Date & Time','Plant','Quantity']);
+    model.rows.forEach((x,i)=>m.addRow([i+1,x.msg,fmt(x.abs,d0),x.plant,x.qty]));
+    m.getRow(1).font={bold:true};m.columns=[{width:6},{width:60},{width:18},{width:8},{width:9}];
+    const buf=await wb.xlsx.writeBuffer();
+    dl(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}),'Pour_Log.xlsx');
+    b.textContent='تصدير Excel';
+  }catch(e){b.textContent='ما نفعش التصدير — استخدم "نسخ الجدول"';setTimeout(()=>b.textContent='تصدير Excel',3500)}
+};
+</script>
+</body>
+</html>
